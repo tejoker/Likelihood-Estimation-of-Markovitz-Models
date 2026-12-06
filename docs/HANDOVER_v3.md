@@ -91,6 +91,15 @@ same files):
 
 A different number means the data files differ: stop and get in touch.
 
+**5b. Smoke test of the whole chain** (reduced settings, about 15-30 minutes): runs the 8 steps
+of the shortest period with tiny replication counts, outputs in `results_v3_quick/` (not in git,
+delete it afterwards). It catches a crash before the real run takes the machine for days.
+```bash
+PYTHONPATH=src uv run --frozen --project envs/gpu python experiments/rolling.py run --periods p13 --quick
+```
+Every step must end with `exit 0`. If one fails, send `results_v3_quick/logs/p13_2025H2.log`
+and wait for a fix (`git pull`) before step 6.
+
 **6. Launch.** Detached, so it survives closing the terminal:
 ```bash
 mkdir -p results_v3/logs
