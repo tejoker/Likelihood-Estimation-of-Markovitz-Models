@@ -111,7 +111,7 @@ parts) -> E4 (all parts). Command for each:
 - 2026-11-16: computational change only (no change of method): the power designs (E3 `power`,
   `realvol`; E5 `split` power, `gridpower`, `gridrealvol`) train the 2 x n_seeds anchored
   critics of a replication as one bank of independent critics in one process
-  (`synthval.batched`, `SYNTHVAL_BATCHED=1`, commit b24d9bc). Each critic keeps the initial
+  (`synthval.batched`, `SYNTHVAL_BATCHED=1`, commit 9ed95e1). Each critic keeps the initial
   weights and the mini-batch / interpolation draws of the sequential code (verified exactly);
   only floating-point rounding differs (grouped convolutions), which training amplifies as it
   does between thread counts or devices, so individual p-values are not reproducible across
