@@ -23,9 +23,8 @@ checkpoints. Relaunching the same command skips what is done and resumes the res
 - About 3 GB of free disk for the results and checkpoints (on top of the 5.6 GB GPU environment
   you already have).
 - [uv](https://docs.astral.sh/uv/getting-started/installation/).
-- Two files sent to you privately (not in git: the data are licensed):
-  - `synthval_v3_data_2026-12-06.tar.gz` (66 MB);
-  - `synthval_v3_data_2026-12-06.tar.gz.sha256`.
+- `synthval_v3_data.zip` (65 MB), sent to you privately (not in git: the data are licensed).
+  It holds four CSV files in a `data/` folder.
 
 ## Steps
 
@@ -48,10 +47,10 @@ PYTHONPATH=src uv run --frozen --project envs/gpu python -c \
 ```
 Expected: `2.15.0+cu132 True <your GPU name>`.
 
-**3. Unpack the data** at the repository root, after checking the archive:
+**3. Unzip the data** at the repository root (the files land in `data/`), then check them:
 ```bash
-(cd /path/to/folder/with/archive && sha256sum -c synthval_v3_data_2026-12-06.tar.gz.sha256)
-tar xzf /path/to/folder/with/archive/synthval_v3_data_2026-12-06.tar.gz
+unzip /path/to/folder/with/synthval_v3_data.zip
+ls data/      # sp500_hist_1990_2026.csv  spx_composition_monthly.csv  indices_daily.csv  spx_securities.csv
 sha256sum data/sp500_hist_1990_2026.csv data/spx_composition_monthly.csv
 ```
 The last command must print:
@@ -155,7 +154,7 @@ It prints a table of verdicts (models x periods) and writes `results_v3/rolling_
   steps from zero, and the run would no longer match amendment A3.
 - **Do not pass `--redo` or `--fresh`.** They discard finished work.
 - **Do not run two copies at once.** They would write to the same folders.
-- **Do not commit, upload or share** the data archive or anything in `data/`. The data are
+- **Do not commit, upload or share** the zip or anything in `data/`. The data are
   licensed. The model-fit files (`*/fits/*.pkl`) also contain real return series: keep them
   local.
 
