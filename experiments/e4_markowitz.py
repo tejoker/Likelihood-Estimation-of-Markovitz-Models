@@ -230,7 +230,9 @@ def draw_universes(n_universes: int, n_assets: int) -> tuple[list[tuple[str, ...
 
     Returns the universes and the size of the complete universe they are drawn from.
     """
-    names = data.complete_universe(data.load_prices())
+    # The complete universe minus the default exclusions (identical to
+    # data.complete_universe(data.load_prices()) for the v2 file; point-in-time for rolling runs).
+    names = data.panel_tickers(None)
     out = []
     for u in range(n_universes):
         rng = common.keyed_rng(ROOT_SEED, "universe", u)

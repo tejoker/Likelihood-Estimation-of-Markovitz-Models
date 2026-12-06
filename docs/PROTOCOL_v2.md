@@ -199,3 +199,33 @@ parts) -> E4 (all parts). Command for each:
   so results are not bit-identical, but the distributions are the same, as for GPU vs CPU.
   Provenance: the GPU of every run is recorded in `results_v2/v2_runs.jsonl`, and each block
   is attributable by its file time.
+- 2026-12-06, **amendment A3 (rolling-origin evaluation on the extended data), fixed after the
+  data-integrity checks of the new export and before any test statistic on the new periods.**
+  - **Data:** the extended Bloomberg export (ROADMAP A2-A5): every S&P 500 member since 1990,
+    delisted included (1 340 securities, daily 1990-01-02 to 2026-12-04, `PX_LAST`,
+    `PX_VOLUME`, `TOT_RETURN_INDEX_GROSS_DVDS`), the month-end composition and the indices.
+    Files in `data/`, not in git (vendor licence). Returns use `TOT_RETURN_INDEX_GROSS_DVDS`
+    (dividends reinvested; `PX_LAST` here is adjusted for splits, special dividends and
+    spin-offs, unlike the v2 file).
+  - **Periods:** TRAIN = the 5 years before the origin, TEST = the 2.5 years from it; origins
+    every 2.5 years on the grid of the v2 split, 1995-07-01 to 2025-07-01: 12 full periods
+    plus a partial last one (TEST 2025-07-01 to 2026-12-04), reported separately. Period p12
+    (TRAIN 2018-2022, TEST 2023-01 to 2025-06) reproduces the v2 split on the new data.
+  - **Universe:** index members at the last month-end before the origin, with a complete price
+    history from the day before TRAIN to the end of TEST, minus the data-error screen of
+    `data.quality_report` applied over the period (`data.anomaly_screen`, same thresholds);
+    panel = 100 of them with `PANEL_SEED`. Members delisted during TEST drop out (look-ahead
+    limited to the TEST horizon; counts in `results_v3/panels.csv`).
+  - **Per period:** exactly the v2 settings and decision rule (10 synthetic seeds, 200 power
+    replications per design, pooled critic, critic banks): E3 fit, power, realvol, pooled,
+    stylized, likelihood; E6 (QuantGAN, retrained on each TRAIN) fit, pooled, stylized; the
+    verdicts. E4 per period is optional (`--with-e4`).
+  - **Combination:** per model, the verdict of each full period, the counts of BAD / GOOD /
+    INCONCLUSIVE, and Holm-adjusted anchored p-values across the 12 full periods (family-wise
+    error control for "BAD in period k").
+  - **Regime labels (descriptive):** each period carries its mean VIX over TRAIN and over TEST
+    and their ratio (TEST calmer than TRAIN: ratio < 1, e.g. p08 at 0.56; more turbulent: ratio
+    > 1, e.g. p06 at 1.88). They describe how verdicts vary with the regime change; they are not
+    part of the decision rule and no test is run on them.
+  - **Code:** `experiments/rolling.py` (periods, panels, runs, aggregation), outputs in
+    `results_v3/<period>/`; run guide `docs/HANDOVER_v3.md`.

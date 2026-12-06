@@ -38,6 +38,10 @@ statistical theory is in [`docs/theory.md`](docs/theory.md) and the literature m
   (10 seeds) and `results_v2_s50/` (50 seeds).
 - **Remaining work** (data, experiments, theory, paper): [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **Finishing the last v2 run on another machine:** [`docs/HANDOVER.md`](docs/HANDOVER.md).
+- **v3, rolling-origin evaluation** (13 train/test periods, 1990-2026, point-in-time S&P 500
+  universe; amendment A3 in [`docs/PROTOCOL_v2.md`](docs/PROTOCOL_v2.md)): code
+  `experiments/rolling.py`, run guide [`docs/HANDOVER_v3.md`](docs/HANDOVER_v3.md). The
+  extended data files are not in git.
 
 ## Install
 

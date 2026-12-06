@@ -156,6 +156,8 @@ def pipeline_config() -> dict[str, Any]:
         "POWER_N_REPS": POWER_N_REPS, "POWER_MIN": POWER_MIN,
         "TRAIN": list(config.TRAIN), "TEST": list(config.TEST), "N_PANEL": config.N_PANEL,
         "PANEL_SEED": config.PANEL_SEED,
+        # Non-default data settings only (rolling-origin runs); empty, hence absent, for v1/v2.
+        **({"DATA": config.data_config()} if config.data_config() else {}),
         # Runtime protocol (part of every checkpoint key that includes this dict): device and the
         # architectures chosen by arch="auto" (v1: cpu, mlp, conv; v2: cuda, pooled, pooled).
         **runtime_config(),

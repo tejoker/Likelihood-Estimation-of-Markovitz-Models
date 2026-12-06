@@ -8,7 +8,9 @@ The raw file is a Bloomberg export (``;``-separated, UTF-8, CRLF):
 * line 4: ``;PX_LAST;PX_VOLUME;PX_LAST;...`` (Bloomberg field of each column),
 * lines 5+: ``YYYY-MM-DD;<value>;<value>;...``, an empty cell meaning "no price".
 
-Only ``PX_LAST`` is used. Missing prices are **never back-filled**: a ticker with a late listing
+Only the price field ``config.PRICE_FIELD`` is used for returns (``PX_LAST`` by default; the
+extended export of every S&P 500 member since 1990 also carries ``TOT_RETURN_INDEX_GROSS_DVDS``,
+used by the rolling-origin runs). Missing prices are **never back-filled**: a ticker with a late listing
 keeps NaN before its first price and is excluded from the complete universe. Only internal gaps
 of at most ``max_gap`` consecutive trading days are forward-filled (none occur in the current file).
 
@@ -24,6 +26,13 @@ Two tickers with a full price history are data errors and are excluded by defaul
 
 All returns are daily log-returns ``r_t = log P_t - log P_{t-1}`` (real-world measure, dt = 1
 trading day).
+
+Point-in-time universe (rolling-origin runs, ``config.UNIVERSE_DATE`` set): the eligible tickers
+are the index members at the last month-end on or before that date (:func:`index_members`, from
+``config.COMPOSITION_CSV``) that pass the availability rule of :func:`complete_universe` over
+``config.FULL``; the data-error screen of :func:`quality_report` is then applied over the same
+period (:func:`anomaly_screen`) in place of the fixed list :data:`DATA_ANOMALIES`, which only
+describes the v1/v2 file.
 """
 from __future__ import annotations
 
@@ -49,6 +58,9 @@ __all__ = [
     "file_metadata",
     "load_prices",
     "load_volume",
+    "index_members",
+    "anomaly_screen",
+    "default_exclusions",
     "quality_report",
     "complete_universe",
     "clean_prices",
@@ -64,7 +76,9 @@ __all__ = [
 ]
 
 _FIELD = "PX_LAST"
-_KNOWN_FIELDS = {"PX_LAST", "PX_VOLUME"}
+_KNOWN_FIELDS = {"PX_LAST", "PX_VOLUME", "TOT_RETURN_INDEX_GROSS_DVDS"}
+#: Fields that are price levels (must be positive; usable for returns).
+_PRICE_FIELDS = {"PX_LAST", "TOT_RETURN_INDEX_GROSS_DVDS"}
 
 #: Tickers of ``config.DATA_CSV`` with a complete price history that are data errors. They are
 #: removed by default from :func:`complete_universe`, hence from :func:`panel_tickers`,
@@ -165,14 +179,15 @@ def _parse_bloomberg(path: str, mtime_ns: int, size: int, field: str = _FIELD) -
                           columns=pd.Index(tickers, name="ticker"))
     if not prices.index.is_unique or not prices.index.is_monotonic_increasing:
         raise ValueError(f"{p}: dates are not unique and increasing")
-    if field == _FIELD and (prices <= 0).to_numpy().any():
+    if field in _PRICE_FIELDS and (prices <= 0).to_numpy().any():
         raise ValueError(f"{p}: non-positive {field} values")
     logger.debug("parsed %s: %d dates x %d tickers", p, *prices.shape)
     return prices
 
 
-def load_prices(path: str | Path = config.DATA_CSV) -> pd.DataFrame:
-    """Raw ``PX_LAST`` prices, Date index x ticker, NaN kept (no filling of any kind).
+def load_prices(path: str | Path = config.DATA_CSV, field: str | None = None) -> pd.DataFrame:
+    """Raw prices of ``field`` (default ``config.PRICE_FIELD``, i.e. ``PX_LAST`` unless overridden),
+    Date index x ticker, NaN kept (no filling of any kind).
 
     The parsed file is cached in-process (``functools.lru_cache`` keyed by path, mtime and size),
     so repeated calls cost one DataFrame copy.
@@ -181,6 +196,8 @@ def load_prices(path: str | Path = config.DATA_CSV) -> pd.DataFrame:
     ----------
     path : str or Path
         Bloomberg CSV export (default ``config.DATA_CSV``).
+    field : str, optional
+        ``PX_LAST`` or ``TOT_RETURN_INDEX_GROSS_DVDS``; default ``config.PRICE_FIELD``.
 
     Returns
     -------
@@ -190,7 +207,10 @@ def load_prices(path: str | Path = config.DATA_CSV) -> pd.DataFrame:
     """
     p = Path(path).resolve()
     st = os.stat(p)
-    return _parse_bloomberg(str(p), st.st_mtime_ns, st.st_size, _FIELD).copy()
+    field = config.PRICE_FIELD if field is None else field
+    if field not in _PRICE_FIELDS:
+        raise ValueError(f"field must be one of {sorted(_PRICE_FIELDS)}, got {field!r}")
+    return _parse_bloomberg(str(p), st.st_mtime_ns, st.st_size, field).copy()
 
 
 def load_volume(path: str | Path = config.DATA_CSV) -> pd.DataFrame:
@@ -269,6 +289,99 @@ def quality_report(path: str | Path = config.DATA_CSV, max_gap: int = 3) -> pd.D
                       | (out["n_zero_volume"] >= ANOMALY_MIN_ZERO_VOLUME))
     out["in_universe"] = out["complete_history"] & ~out.index.isin(DATA_ANOMALIES)
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# Point-in-time universe (rolling-origin runs)
+# --------------------------------------------------------------------------------------------
+@functools.lru_cache(maxsize=4)
+def _read_composition(path: str, mtime_ns: int) -> pd.DataFrame:
+    del mtime_ns  # cache key only
+    comp = pd.read_csv(path, sep=";", dtype=str, keep_default_na=False)
+    if list(comp.columns) != ["date", "ticker"]:
+        raise ValueError(f"{path}: expected the columns date;ticker, got {list(comp.columns)}")
+    comp["date"] = pd.to_datetime(comp["date"], format="%Y-%m-%d")
+    return comp
+
+
+def index_members(date: str, path: str | Path = config.COMPOSITION_CSV) -> list[str]:
+    """Index members at the last month-end on or before ``date``, as price-file tickers.
+
+    Bloomberg composition tickers (``AAPL UW``, ``BRK/B UN``) are mapped to the price-file names
+    (``AAPL``, ``BRK-B``): first token, ``/`` replaced by ``-``. A security listed under two
+    exchange codes on the same date counts once.
+
+    Parameters
+    ----------
+    date : str
+        ``YYYY-MM-DD``.
+    path : str or Path
+        Month-end composition, ``date;ticker`` (default ``config.COMPOSITION_CSV``).
+
+    Returns
+    -------
+    list of str
+        Sorted, unique tickers.
+    """
+    p = Path(path).resolve()
+    comp = _read_composition(str(p), os.stat(p).st_mtime_ns)
+    d = pd.Timestamp(date)
+    known = comp.loc[comp["date"] <= d, "date"]
+    if known.empty:
+        raise ValueError(f"no index composition on or before {date} in {p}")
+    rows = comp.loc[comp["date"] == known.max(), "ticker"]
+    return sorted({t.split()[0].replace("/", "-") for t in rows})
+
+
+def anomaly_screen(tickers: Sequence[str], start: str, end: str,
+                   path: str | Path = config.DATA_CSV) -> list[str]:
+    """Tickers failing the data-error screen of :func:`quality_report` over ``[start, end]``.
+
+    Flags a ticker when its largest absolute daily log-return in the period exceeds
+    :data:`ANOMALY_MAX_ABS_RET` (an unadjusted corporate action) or when it has at least
+    :data:`ANOMALY_MIN_ZERO_VOLUME` days with a price but zero volume (stale quotes). Returns use
+    ``config.PRICE_FIELD``; days without any volume record are not counted as zero volume.
+
+    Returns
+    -------
+    list of str
+        Flagged tickers, sorted.
+    """
+    tickers = list(tickers)
+    if not tickers:
+        return []
+    prices = load_prices(path).loc[start:end, tickers]
+    volume = load_volume(path).reindex(index=prices.index, columns=tickers)
+    max_abs = log_returns(prices).abs().max()
+    n_zero_vol = ((volume.to_numpy() == 0) & prices.notna().to_numpy()).sum(axis=0)
+    flagged = [t for j, t in enumerate(tickers)
+               if max_abs[t] > ANOMALY_MAX_ABS_RET or n_zero_vol[j] >= ANOMALY_MIN_ZERO_VOLUME]
+    return sorted(flagged)
+
+
+def _universe_start(prices: pd.DataFrame) -> str:
+    """First day of the availability window: the trading day before ``config.FULL[0]``.
+
+    The first return of the period uses the previous price, so it must exist too. For the v1/v2
+    file ``FULL`` starts on the first day of the file and the window is ``FULL`` itself.
+    """
+    pos = int(prices.index.searchsorted(pd.Timestamp(config.FULL[0])))
+    return str(prices.index[pos - 1].date()) if pos > 0 else config.FULL[0]
+
+
+def default_exclusions() -> list[str]:
+    """Tickers removed by default from :func:`panel_tickers`.
+
+    :data:`DATA_ANOMALIES` for the v1/v2 file; with a point-in-time universe
+    (``config.UNIVERSE_DATE``), the :func:`anomaly_screen` of the complete universe over
+    ``config.FULL``.
+    """
+    if config.UNIVERSE_DATE is None:
+        return list(DATA_ANOMALIES)
+    prices = load_prices()
+    start = _universe_start(prices)
+    universe = complete_universe(prices, start, config.FULL[1], exclude=())
+    return anomaly_screen(universe, start, config.FULL[1])
 
 
 # --------------------------------------------------------------------------------------------
@@ -399,8 +512,12 @@ def split(returns: pd.DataFrame, period: tuple[str, str]) -> pd.DataFrame:
 
 
 def panel_tickers(n: int | None = config.N_PANEL, seed: int = config.PANEL_SEED, *,
-                  exclude: Sequence[str] = DATA_ANOMALIES) -> list[str]:
+                  exclude: Sequence[str] | None = None) -> list[str]:
     """Seeded random subset of the complete universe (``config.FULL``, ``max_gap = 3``).
+
+    With a point-in-time universe (``config.UNIVERSE_DATE`` set), the complete universe is first
+    restricted to the index members at that date (:func:`index_members`), and the default
+    exclusions are the :func:`anomaly_screen` over ``config.FULL`` (:func:`default_exclusions`).
 
     The tickers with a complete history (availability rule only, alphabetically sorted; 481 in
     the current file) are shuffled once with ``default_rng(seed).permutation`` and the first
@@ -417,17 +534,22 @@ def panel_tickers(n: int | None = config.N_PANEL, seed: int = config.PANEL_SEED,
         equal to ``complete_universe(load_prices())``).
     seed : int
         Seed of the draw (default ``config.PANEL_SEED``).
-    exclude : sequence of str
-        Tickers never selected; default :data:`DATA_ANOMALIES`. ``exclude=()`` reproduces the
-        draw that keeps the data errors (for sensitivity checks only).
+    exclude : sequence of str, optional
+        Tickers never selected; default :func:`default_exclusions` (:data:`DATA_ANOMALIES` for
+        the v1/v2 file). ``exclude=()`` reproduces the draw that keeps the data errors (for
+        sensitivity checks only).
 
     Returns
     -------
     list of str
         Selected tickers, sorted alphabetically.
     """
-    drop = set(exclude)
-    universe = complete_universe(load_prices(), *config.FULL, exclude=())
+    drop = set(default_exclusions() if exclude is None else exclude)
+    prices = load_prices()
+    universe = complete_universe(prices, _universe_start(prices), config.FULL[1], exclude=())
+    if config.UNIVERSE_DATE is not None:
+        members = set(index_members(config.UNIVERSE_DATE))
+        universe = [t for t in universe if t in members]
     eligible = [t for t in universe if t not in drop]
     if n is None:
         return eligible

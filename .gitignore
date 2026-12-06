@@ -27,3 +27,8 @@ results_v2/*/fits/*.pkl
 results_v2_s50/*/fits/*.pkl
 # new data exports are never committed (vendor licence); the loader reads them from data/
 data/*
+# rolling-origin runs (experiments/rolling.py): checkpoints, logs, fit caches and smoke tests
+results_v3_quick/
+results_v3/*/*/checkpoints/
+results_v3/*/*/fits/*.pkl
+results_v3/logs/
